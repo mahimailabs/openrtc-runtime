@@ -53,6 +53,7 @@ pool = AgentPool(port=8082, introspection_socket_path="/run/openrtc/worker-2.soc
 
 ```bash
 OPENRTC_PORT=8082 openrtc start ./agents
+openrtc top --list                  # every worker on this host that answers
 openrtc top --socket /run/openrtc/worker-2.sock
 ```
 
@@ -134,5 +135,5 @@ drain from your own code in coroutine mode.
 | `ValueError` naming an unknown agent | dispatch or room metadata names an agent the pool lacks; fix the metadata or register the agent |
 | every call goes to the first agent | no routing signal matched; set `{"agent": ...}` metadata or name rooms `<agent>-...` |
 | the worker stops accepting calls under load | its event loop is saturated; add workers, fix `slow` calls, or use `isolation="process"` |
-| `openrtc top` says no worker | wrong host or socket; pass `--socket`, or the worker was built with `enable_introspection=False` |
+| `openrtc top` says no worker | wrong host or socket; pass `--socket`, run `openrtc top --list` to find answering workers in the per-user runtime directory, or check that the worker was built with `enable_introspection=False` |
 | a tenant's calls all rejected for 30 s | its circuit breaker opened after repeated failures; fix the cause in its logs |

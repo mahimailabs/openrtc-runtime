@@ -5,7 +5,9 @@ host vitals plus the ``SessionRow`` list) as one JSON line over a local Unix dom
 socket; ``openrtc top`` connects and reads it each refresh. A Unix socket keeps this **local-only** with no network exposure
 (the safe default); ``openrtc top`` is POSIX-only in v0.3 (a Windows named-pipe
 transport is deferred). Local pool only — remote/cluster inspection is out of
-scope for v0.3, so a single default socket path is assumed unless overridden.
+scope for v0.3: each worker uses its own socket path, usually the per-user
+default, and ``openrtc top --list`` enumerates the ``*.sock`` files in the
+private runtime directory.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,8 @@ __all__ = [
     "IntrospectionServer",
     "default_socket_path",
     "fetch_snapshot",
+    "fetch_snapshots",
+    "runtime_socket_paths",
     "snapshot_from_json",
     "snapshot_to_json",
 ]
@@ -59,6 +63,11 @@ def default_socket_path() -> Path:
     trusted ``openrtc top`` client) can connect.
     """
     return _private_runtime_dir() / "top.sock"
+
+
+def runtime_socket_paths() -> list[Path]:
+    """Return every ``*.sock`` in the private runtime directory, sorted by path."""
+    return sorted(_private_runtime_dir().glob("*.sock"))
 
 
 def snapshot_to_json(snapshot: TopSnapshot) -> str:
@@ -152,3 +161,18 @@ async def fetch_snapshot(socket_path: Path, *, timeout: float = 2.0) -> dict[str
         writer.close()
         with contextlib.suppress(Exception):
             await writer.wait_closed()
+
+
+async def fetch_snapshots(
+    socket_paths: Iterable[Path], *, timeout: float = 2.0
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Fetch each socket that answers, skipping unreachable or unresponsive ones."""
+
+    async def _fetch_one(path: Path) -> tuple[Path, dict[str, Any]] | None:
+        try:
+            return path, await fetch_snapshot(path, timeout=timeout)
+        except (OSError, TimeoutError, UnicodeDecodeError):
+            return None
+
+    results = await asyncio.gather(*(_fetch_one(path) for path in socket_paths))
+    return [item for item in results if item is not None]

@@ -76,7 +76,7 @@ Using a coding agent (Claude Code, Cursor, Codex)? `npx skills add mahimailabs/o
 | --- | --- | --- |
 | **Routing** | Each call goes to one agent by job metadata, room metadata, or room-name prefix. | An unknown agent name raises; routing never falls back silently. |
 | **Hot reload** | `openrtc dev` moves live calls to your edited agent on their next turn. A bad save keeps the old code. | Coroutine mode only. |
-| **`openrtc top`** | A live table of every call: agent, tenant, duration, CPU and memory; `slow` when a call blocks the others. | Same host. `slow` needs coroutine mode. |
+| **`openrtc top`** | A live table of every call: agent, tenant, duration, CPU and memory; `slow` when a call blocks the others. `--list` finds every worker on the host. | Same host. `slow` needs coroutine mode. |
 | **Tenants** | Per-tenant providers and keys, per-tenant and per-agent caps, a circuit breaker for a failing tenant. | Not a sandbox. The breaker needs coroutine mode. |
 | **Deploys** | `deployment_version`, `pool.begin_drain()` and audit events around livekit's drain. | Calls finish on the old version; none is moved. |
 | **Two isolation modes** | `coroutine` (default): every call in one process. `process`: livekit's process per call. | Coroutine mode leans on livekit internals, hence the tight version pin. |
