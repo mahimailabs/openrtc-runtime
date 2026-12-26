@@ -184,6 +184,16 @@ def top_command(
             help="Worker introspection socket (default: the per-user socket).",
         ),
     ] = None,
+    list_workers: Annotated[
+        bool,
+        typer.Option(
+            "--list",
+            help=(
+                "List every worker that answers in the per-user runtime directory, "
+                "with its worker name and session count, then exit."
+            ),
+        ),
+    ] = False,
     once: Annotated[
         bool,
         typer.Option(
@@ -236,11 +246,16 @@ def top_command(
     from openrtc.cli.top_cli import (
         SORT_KEYS,
         STATUS_FILTERS,
+        run_list,
         run_live,
         run_once,
         validate_refresh_hz,
     )
     from openrtc.observability.introspection_ipc import default_socket_path
+
+    console = Console()
+    if list_workers:
+        raise typer.Exit(asyncio.run(run_list(console=console)))
 
     if sort not in SORT_KEYS:
         raise typer.BadParameter(f"--sort must be one of {', '.join(SORT_KEYS)}.")
@@ -254,7 +269,6 @@ def top_command(
         raise typer.BadParameter(str(exc)) from exc
 
     socket_path = socket or default_socket_path()
-    console = Console()
     if once:
         code = asyncio.run(
             run_once(

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -18,25 +19,32 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from openrtc.observability.introspection_ipc import fetch_snapshot
+from openrtc.observability.introspection_ipc import (
+    fetch_snapshot,
+    fetch_snapshots,
+    runtime_socket_paths,
+)
 
 __all__ = [
     "REFRESH_HZ_MAX",
     "REFRESH_HZ_MIN",
     "SORT_KEYS",
     "STATUS_FILTERS",
+    "WorkerListing",
     "apply_key",
     "bar_gauge",
     "build_header_panel",
     "build_top_table",
     "cpu_area",
     "fetch_top",
+    "fetch_worker_list",
     "filter_and_sort",
     "fmt_gb",
     "fmt_uptime",
     "next_sort_key",
     "next_status_filter",
     "paginate",
+    "run_list",
     "run_live",
     "run_once",
     "validate_refresh_hz",
@@ -376,6 +384,56 @@ async def fetch_top(
         return await fetch_snapshot(socket_path, timeout=timeout)
     except (OSError, TimeoutError):
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class WorkerListing:
+    """One worker that answered a snapshot in the per-user runtime directory."""
+
+    socket_path: Path
+    worker_name: str
+    session_count: int
+
+
+async def fetch_worker_list(*, timeout: float = 2.0) -> list[WorkerListing]:
+    """List every answering worker socket in the per-user runtime directory.
+
+    Sockets that refuse the connection, time out, or return no worker block are
+    skipped so one stale socket never hides the running workers.
+    """
+    snapshots = await fetch_snapshots(runtime_socket_paths(), timeout=timeout)
+    listings: list[WorkerListing] = []
+    for socket_path, snapshot in snapshots:
+        worker = snapshot["worker"]
+        if worker is None:
+            continue
+        listings.append(
+            WorkerListing(
+                socket_path=socket_path,
+                worker_name=str(worker.get("name") or "worker"),
+                session_count=len(snapshot["sessions"]),
+            )
+        )
+    return listings
+
+
+async def run_list(*, console: Console, timeout: float = 2.0) -> int:
+    """Print every answering worker socket; exit code (0 ok, 1 none found)."""
+    listings = await fetch_worker_list(timeout=timeout)
+    if not listings:
+        console.print(
+            "[red]No running openrtc workers found[/red] in the per-user "
+            "runtime directory."
+        )
+        return 1
+    for listing in listings:
+        console.print(
+            f"{listing.worker_name}  {listing.session_count} session(s)  "
+            f"{listing.socket_path}",
+            soft_wrap=True,
+            markup=False,
+        )
+    return 0
 
 
 async def run_once(

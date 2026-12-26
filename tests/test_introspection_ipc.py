@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 import stat
 import tempfile
@@ -16,6 +18,8 @@ from openrtc.observability.introspection_ipc import (
     _private_runtime_dir,
     default_socket_path,
     fetch_snapshot,
+    fetch_snapshots,
+    runtime_socket_paths,
     snapshot_from_json,
     snapshot_to_json,
 )
@@ -102,6 +106,17 @@ def test_default_socket_path_is_private() -> None:
     assert stat.S_IMODE(parent.stat().st_mode) == 0o700
 
 
+def test_runtime_socket_paths_lists_sock_files_sorted(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    runtime_dir = _private_runtime_dir()
+    (runtime_dir / "b.sock").write_text("")
+    (runtime_dir / "a.sock").write_text("")
+    (runtime_dir / "notes.txt").write_text("")
+    assert runtime_socket_paths() == [runtime_dir / "a.sock", runtime_dir / "b.sock"]
+
+
 def test_private_runtime_dir_rejects_symlink(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -110,6 +125,31 @@ def test_private_runtime_dir_rejects_symlink(
     (tmp_path / f"openrtc-{os.getuid()}").symlink_to(tmp_path)
     with pytest.raises(RuntimeError, match="symlinked"):
         _private_runtime_dir()
+
+
+@pytest.mark.asyncio
+async def test_fetch_snapshots_skips_unresponsive_socket() -> None:
+    socket_path = _short_socket()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def _handler(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await release.wait()
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+        finished.set()
+
+    server = await asyncio.start_unix_server(_handler, path=str(socket_path))
+    try:
+        assert await fetch_snapshots([socket_path], timeout=0.05) == []
+    finally:
+        release.set()
+        await finished.wait()
+        server.close()
+        await server.wait_closed()
 
 
 @pytest.mark.asyncio

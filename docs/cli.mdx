@@ -76,6 +76,7 @@ Connects to a running worker on the same host, in either isolation mode. [How it
 ```bash
 openrtc top                      # live, 1 Hz
 openrtc top --once               # one snapshot, then exit
+openrtc top --list               # every worker on this host that answers
 openrtc top --status slow        # only calls blocking the loop
 openrtc top --tenant acme        # one tenant
 ```
@@ -83,13 +84,14 @@ openrtc top --tenant acme        # one tenant
 | Flag | Default | Notes |
 | --- | --- | --- |
 | `--once` | off | print one snapshot and exit |
+| `--list` | off | list every worker socket in the per-user runtime directory that answers, with its worker name, session count and socket path |
 | `--refresh-rate` | `1.0` | Hz, 0.5 to 10 |
 | `--sort` | `mem_mb` | also `cpu_pct`, `duration_s`, `agent`, `session` |
 | `--status` | `all` | also `active`, `slow`, `draining`, `errored` |
 | `--agent`, `--tenant` | all | show one agent or tenant |
 | `--socket PATH` | per-user default | the worker's introspection socket |
 
-Keys while live: `q` quit, `r` refresh, `s` next sort column, `f` next status filter. With no worker on the socket, it says so instead of failing. A worker built with `enable_introspection=False` serves no socket.
+Keys while live: `q` quit, `r` refresh, `s` next sort column, `f` next status filter. With no worker on the socket, it says so instead of failing. A worker built with `enable_introspection=False` serves no socket. `--list` checks every `*.sock` in the per-user runtime directory, skips sockets that do not answer, and prints each worker's name, session count and socket path for use with `--socket`.
 
 ## openrtc logs
 

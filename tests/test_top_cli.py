@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
+import shutil
+import socket
 import tempfile
 import uuid
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,11 +21,15 @@ from openrtc.cli.top_cli import (
     apply_key,
     fetch_top,
     next_status_filter,
+    run_list,
     run_once,
     validate_refresh_hz,
 )
 from openrtc.observability.introspection import SessionRow, TopSnapshot
-from openrtc.observability.introspection_ipc import IntrospectionServer
+from openrtc.observability.introspection_ipc import (
+    IntrospectionServer,
+    _private_runtime_dir,
+)
 from openrtc.observability.worker_stats import SystemStats, WorkerStats
 
 
@@ -51,6 +59,26 @@ def _snapshot() -> TopSnapshot:
 
 def _short_socket() -> Path:
     return Path(tempfile.gettempdir()) / f"ortc-top-{uuid.uuid4().hex[:8]}.sock"
+
+
+def _short_runtime_base() -> Path:
+    path = Path(tempfile.gettempdir()) / f"ortc-list-{uuid.uuid4().hex[:8]}"
+    path.mkdir()
+    return path
+
+
+def _snapshot_for(name: str, session_count: int) -> TopSnapshot:
+    base = _snapshot()
+    return TopSnapshot(
+        worker=replace(base.worker, name=name, active_sessions=session_count),
+        sessions=base.sessions[:session_count],
+    )
+
+
+def _stale_socket(path: Path) -> None:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.bind(str(path))
+    # Closing leaves the socket file behind; connecting to it now fails.
 
 
 def test_validate_refresh_hz_accepts_in_range() -> None:
@@ -157,6 +185,125 @@ async def test_run_once_reports_missing_pool() -> None:
     )
     assert code == 1
     assert "No running openrtc pool" in console.file.getvalue()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_run_list_prints_two_workers_and_skips_dead_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _short_runtime_base()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    runtime_dir = _private_runtime_dir()
+    alpha = runtime_dir / "alpha.sock"
+    beta = runtime_dir / "beta.sock"
+    _stale_socket(runtime_dir / "stale.sock")
+    (runtime_dir / "notes.txt").write_text("ignored")
+    servers = [
+        IntrospectionServer(
+            snapshot_provider=lambda: _snapshot_for("wrk-alpha", 2),
+            socket_path=alpha,
+        ),
+        IntrospectionServer(
+            snapshot_provider=lambda: _snapshot_for("wrk-beta", 1),
+            socket_path=beta,
+        ),
+    ]
+    for server in servers:
+        await server.start()
+    console = Console(file=io.StringIO(), width=200)
+    try:
+        code = await run_list(console=console)
+    finally:
+        for server in servers:
+            await server.aclose()
+        shutil.rmtree(base, ignore_errors=True)
+    assert code == 0
+    text = console.file.getvalue()  # type: ignore[attr-defined]
+    assert "wrk-alpha" in text
+    assert "wrk-beta" in text
+    assert "2 session(s)" in text
+    assert "1 session(s)" in text
+    assert str(alpha) in text
+    assert str(beta) in text
+    assert "stale.sock" not in text
+
+
+@pytest.mark.asyncio
+async def test_run_list_skips_socket_without_worker_block(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _short_runtime_base()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    runtime_dir = _private_runtime_dir()
+    socket_path = runtime_dir / "empty.sock"
+
+    async def _handler(
+        _reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        writer.write(b'{"sessions": []}\n')
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    server = await asyncio.start_unix_server(_handler, path=str(socket_path))
+    console = Console(file=io.StringIO(), width=200)
+    try:
+        code = await run_list(console=console, timeout=0.5)
+    finally:
+        server.close()
+        await server.wait_closed()
+        shutil.rmtree(base, ignore_errors=True)
+    assert code == 1
+    assert "No running openrtc workers" in console.file.getvalue()  # type: ignore[attr-defined]
+
+
+@pytest.mark.asyncio
+async def test_top_command_list_prints_answering_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _short_runtime_base()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    runtime_dir = _private_runtime_dir()
+    alpha = runtime_dir / "alpha.sock"
+    beta = runtime_dir / "beta.sock"
+    _stale_socket(runtime_dir / "stale.sock")
+    servers = [
+        IntrospectionServer(
+            snapshot_provider=lambda: _snapshot_for("wrk-alpha", 2),
+            socket_path=alpha,
+        ),
+        IntrospectionServer(
+            snapshot_provider=lambda: _snapshot_for("wrk-beta", 1),
+            socket_path=beta,
+        ),
+    ]
+    for server in servers:
+        await server.start()
+    try:
+        result = await asyncio.to_thread(CliRunner().invoke, app, ["top", "--list"])
+    finally:
+        for server in servers:
+            await server.aclose()
+        shutil.rmtree(base, ignore_errors=True)
+    assert result.exit_code == 0, result.output
+    assert "wrk-alpha" in result.output
+    assert "wrk-beta" in result.output
+    assert str(alpha) in result.output
+    assert str(beta) in result.output
+    assert "stale.sock" not in result.output
+
+
+def test_top_command_list_reports_no_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = _short_runtime_base()
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(base))
+    try:
+        result = CliRunner().invoke(app, ["top", "--list"])
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    assert result.exit_code == 1
+    assert "No running openrtc workers" in result.output
 
 
 def test_top_command_once_missing_pool_exits_nonzero() -> None:

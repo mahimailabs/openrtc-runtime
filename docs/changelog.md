@@ -7,6 +7,10 @@ description: Every change to OpenRTC, newest first, with migration notes. Releas
 
 Changes that have landed on `main` but have not yet been tagged for release.
 
+### Added
+
+- **`openrtc top --list`.** Prints every worker socket in the per-user runtime directory that answers a snapshot, with its worker name, session count and socket path. Sockets that do not answer are skipped.
+
 ---
 
 <!-- releases -->
